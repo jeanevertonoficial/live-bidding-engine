@@ -1,0 +1,1912 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live Bidding Engine | Real-Time Auction</title>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+  <!-- Socket.io Client -->
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+  <style>
+    :root {
+      --bg-dark: #07080c;
+      --card-bg: rgba(16, 18, 27, 0.7);
+      --card-border: rgba(255, 255, 255, 0.07);
+      --primary: #1e0035;
+      --secondary: #1e0035;
+      --accent-neon: #00f2fe;
+      --accent-yellow: #ffb703;
+      --accent-green: #06d6a0;
+      --accent-red: #ff477e;
+      --text-main: #f8f9fa;
+      --text-muted: #e0aaff;
+      --text-gray: #8d8fa3;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Outfit', sans-serif;
+      background: radial-gradient(circle at 50% 50%, #150f24 0%, var(--bg-dark) 100%);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 30px 20px;
+      overflow-x: hidden;
+    }
+
+    /* Background Glow Spheres */
+    .glow-sphere {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(140px);
+      z-index: -1;
+      opacity: 0.25;
+      pointer-events: none;
+    }
+    
+    .glow-1 {
+      top: 5%;
+      left: 10%;
+      width: 350px;
+      height: 350px;
+      background: var(--primary);
+    }
+
+    .glow-2 {
+      bottom: 10%;
+      right: 10%;
+      width: 450px;
+      height: 450px;
+      background: #000;
+    }
+
+    /* Top Bar & Header */
+    .top-bar {
+      width: 100%;
+      max-width: 1200px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+
+    header {
+      text-align: left;
+    }
+
+    header h1 {
+      font-size: 2.2rem;
+      font-weight: 800;
+      background: linear-gradient(135deg, #ffffff 0%, var(--accent-neon) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      letter-spacing: -0.5px;
+    }
+
+    header p {
+      color: var(--text-gray);
+      font-size: 0.95rem;
+      font-weight: 400;
+      margin-top: 2px;
+    }
+
+    /* Language Switcher & Network Badge */
+    .controls-header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .lang-switcher {
+      display: flex;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 4px;
+    }
+
+    .lang-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-gray);
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .lang-btn.active {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--card-border);
+      padding: 8px 16px;
+      border-radius: 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--text-gray);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent-red);
+      box-shadow: 0 0 10px var(--accent-red);
+      transition: all 0.3s ease;
+    }
+
+    .status-dot.connected {
+      background: var(--accent-green);
+      box-shadow: 0 0 12px var(--accent-green);
+    }
+
+    .btn-icon {
+      background: none;
+      border: none;
+      color: var(--text-gray);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 0.2s ease, transform 0.2s ease;
+    }
+
+    .btn-icon:hover {
+      color: #fff;
+      transform: rotate(30deg);
+    }
+
+    /* Container & Grid Layout */
+    .main-grid {
+      width: 100%;
+      max-width: 1200px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 24px;
+      z-index: 10;
+    }
+
+    @media (max-width: 992px) {
+      .main-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card-bg);
+      backdrop-filter: blur(25px);
+      border: 1px solid var(--card-border);
+      border-radius: 28px;
+      padding: 30px;
+      box-shadow: 0 16px 45px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      transition: border-color 0.3s ease;
+    }
+
+    .card:hover {
+      border-color: rgba(255, 255, 255, 0.12);
+    }
+
+    /* Left Column Elements (Product, Countdown, Controls) */
+    .left-col {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .right-col {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .product-header {
+      position: relative;
+    }
+
+    .product-title {
+      font-size: 2rem;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 6px;
+    }
+
+    .product-desc {
+      font-size: 0.95rem;
+      color: var(--text-gray);
+      line-height: 1.5;
+    }
+
+    /* Countdown Display */
+    .timer-container {
+      background: rgba(0, 0, 0, 0.3);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .timer-bar {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      height: 4px;
+      background: var(--accent-neon);
+      width: 100%;
+      transition: width 1s linear, background-color 0.5s ease;
+      box-shadow: 0 0 10px var(--accent-neon);
+    }
+
+    .timer-label {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text-gray);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .timer-info {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .timer-status {
+      font-size: 0.9rem;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 4px 12px;
+      border-radius: 8px;
+      text-transform: uppercase;
+    }
+
+    .timer-clock {
+      font-family: monospace;
+      font-size: 1.8rem;
+      font-weight: 800;
+      color: var(--accent-neon);
+      text-shadow: 0 0 10px rgba(0, 242, 254, 0.4);
+      transition: color 0.3s ease;
+    }
+
+    .timer-clock.going-once {
+      color: var(--accent-yellow);
+      text-shadow: 0 0 10px rgba(255, 183, 3, 0.4);
+      animation: flash-slow 1s infinite alternate;
+    }
+
+    .timer-clock.going-twice {
+      color: var(--accent-red);
+      text-shadow: 0 0 15px rgba(255, 71, 126, 0.5);
+      animation: flash-fast 0.5s infinite alternate;
+    }
+
+    .timer-clock.closed {
+      color: var(--text-gray);
+      text-shadow: none;
+    }
+
+    @keyframes flash-slow {
+      0% { opacity: 0.6; }
+      100% { opacity: 1; }
+    }
+
+    @keyframes flash-fast {
+      0% { opacity: 0.4; transform: scale(0.97); }
+      100% { opacity: 1; transform: scale(1.03); }
+    }
+
+    /* Bid display and panels */
+    .bid-display {
+      background: linear-gradient(135deg, rgba(138, 43, 226, 0.12) 0%, rgba(0, 242, 254, 0.05) 100%);
+      border: 1px solid rgba(138, 43, 226, 0.2);
+      border-radius: 20px;
+      padding: 24px;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .bid-display::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+      transform: translateX(-100%);
+    }
+
+    .bid-display.pulse::before {
+      animation: shine 0.6s ease-out;
+    }
+
+    @keyframes shine {
+      100% { transform: translateX(100%); }
+    }
+
+    .bid-label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      color: var(--accent-neon);
+      margin-bottom: 6px;
+    }
+
+    .bid-amount {
+      font-size: 3.5rem;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.1;
+      transition: transform 0.15s ease;
+    }
+
+    .bid-amount.pulse {
+      animation: pulse-grow 0.4s ease;
+    }
+
+    @keyframes pulse-grow {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.1); color: var(--accent-green); }
+      100% { transform: scale(1); }
+    }
+
+    .bidder-info {
+      font-size: 0.95rem;
+      color: var(--text-gray);
+      margin-top: 10px;
+    }
+
+    .bidder-info span {
+      font-family: monospace;
+      color: var(--text-main);
+      background: rgba(255, 255, 255, 0.07);
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    /* Actions/Forms */
+    .bid-form {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      align-items: flex-end;
+    }
+
+    @media (max-width: 576px) {
+      .form-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .input-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .input-group label {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text-gray);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .input-wrapper {
+      position: relative;
+    }
+
+    .input-wrapper span {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: var(--text-gray);
+    }
+
+    .input-field {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 12px 14px 12px 32px;
+      font-size: 1rem;
+      color: #fff;
+      font-family: inherit;
+      font-weight: 600;
+      transition: all 0.3s ease;
+    }
+
+    .input-field:focus {
+      outline: none;
+      border-color: var(--accent-neon);
+      box-shadow: 0 0 12px rgba(0, 242, 254, 0.2);
+    }
+
+    .btn {
+      width: 100%;
+      background: linear-gradient(135deg, var(--primary) 0%, #6f1fa7 100%);
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      box-shadow: 0 4px 15px rgba(138, 43, 226, 0.3);
+    }
+
+    .btn:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 25px rgba(138, 43, 226, 0.5);
+      background: linear-gradient(135deg, #a03cff 0%, #7e24be 100%);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .btn:disabled {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-gray);
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+
+    .btn-quick {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--card-border);
+      color: #fff;
+      font-size: 0.9rem;
+      padding: 8px;
+      box-shadow: none;
+    }
+
+    .btn-quick:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--accent-neon);
+    }
+
+    .quick-bids-label {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text-gray);
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    .quick-bids {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    /* Log Card Elements */
+    .log-card {
+      min-height: 280px;
+      max-height: 300px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .log-card h3 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: #fff;
+      border-bottom: 1px solid var(--card-border);
+      padding-bottom: 12px;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .pane-count {
+      font-size: 0.75rem;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 2px 8px;
+      border-radius: 8px;
+      color: var(--text-gray);
+    }
+
+    .log-list {
+      list-style: none;
+      overflow-y: auto;
+      flex-grow: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 4px;
+    }
+
+    .log-list::-webkit-scrollbar {
+      width: 4px;
+    }
+    .log-list::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .log-list::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 4px;
+    }
+
+    .log-item {
+      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid rgba(255, 255, 255, 0.03);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.8rem;
+      line-height: 1.3;
+      animation: slide-in 0.25s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .log-item.success-log {
+      border-left: 3px solid var(--accent-green);
+      background: linear-gradient(90deg, rgba(6, 214, 160, 0.04) 0%, rgba(255, 255, 255, 0.01) 100%);
+    }
+
+    .log-item.fail-log {
+      border-left: 3px solid var(--accent-red);
+      background: linear-gradient(90deg, rgba(255, 71, 126, 0.04) 0%, rgba(255, 255, 255, 0.01) 100%);
+    }
+
+    .log-item.sys-warn {
+      border-left: 3px solid var(--accent-yellow);
+      background: linear-gradient(90deg, rgba(255, 183, 3, 0.04) 0%, rgba(255, 255, 255, 0.01) 100%);
+    }
+
+    .log-item.sys-info {
+      border-left: 3px solid var(--accent-neon);
+      background: linear-gradient(90deg, rgba(0, 242, 254, 0.04) 0%, rgba(255, 255, 255, 0.01) 100%);
+    }
+
+    .log-details {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-direction: column;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .log-details span {
+      flex-grow: 1;
+    }
+
+    .log-time {
+      font-size: 0.7rem;
+      color: var(--text-gray);
+      align-self: flex-end;
+    }
+
+    .user-tag {
+      font-family: monospace;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 1px 6px;
+      border-radius: 4px;
+      color: #fff;
+    }
+
+    /* Modal Layout */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(12px);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.3s ease;
+    }
+
+    .modal-content {
+      background: rgba(16, 18, 27, 0.95);
+      border: 1px solid var(--card-border);
+      border-radius: 28px;
+      max-width: 550px;
+      width: 90%;
+      max-height: 85vh;
+      overflow-y: auto;
+      padding: 30px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      animation: modal-slide-down 0.3s cubic-bezier(0.165, 0.84, 0.44, 1);
+    }
+
+    .modal-content::-webkit-scrollbar {
+      width: 6px;
+    }
+    .modal-content::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.02);
+      border-radius: 3px;
+    }
+    .modal-content::-webkit-scrollbar-thumb {
+      background: var(--card-border);
+      border-radius: 3px;
+    }
+    .modal-content::-webkit-scrollbar-thumb:hover {
+      background: var(--accent-neon);
+    }
+
+    @keyframes modal-slide-down {
+      from { opacity: 0; transform: translateY(-30px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--card-border);
+      padding-bottom: 14px;
+    }
+
+    .modal-header h3 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .modal-close {
+      background: none;
+      border: none;
+      color: var(--text-gray);
+      font-size: 1.6rem;
+      cursor: pointer;
+      transition: color 0.2s ease;
+    }
+
+    .modal-close:hover {
+      color: #fff;
+    }
+
+    .modal-section {
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 16px;
+      background: rgba(255, 255, 255, 0.02);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .modal-section-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--accent-neon);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 4px;
+    }
+
+    /* Custom Checkbox Toggle */
+    .toggle-wrapper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .toggle-label {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 46px;
+      height: 24px;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: rgba(255, 255, 255, 0.1);
+      transition: .3s;
+      border-radius: 24px;
+      border: 1px solid var(--card-border);
+    }
+
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 16px;
+      width: 16px;
+      left: 3px;
+      bottom: 3px;
+      background-color: var(--text-gray);
+      transition: .3s;
+      border-radius: 50%;
+    }
+
+    input:checked + .slider {
+      background-color: var(--primary);
+    }
+
+    input:checked + .slider:before {
+      transform: translateX(22px);
+      background-color: #fff;
+    }
+
+    /* Styled Select */
+    .select-field {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 0.95rem;
+      color: #fff;
+      font-family: inherit;
+      font-weight: 600;
+      outline: none;
+      transition: border-color 0.2s ease;
+      cursor: pointer;
+    }
+
+    .select-field:focus {
+      border-color: var(--accent-neon);
+    }
+
+    .select-field option {
+      background: #10121b;
+      color: #fff;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 0;
+      right: 24px;
+      background: rgba(10, 11, 17, 0.95);
+      border: 1px solid var(--accent-neon);
+      box-shadow: 0 0 15px rgba(0, 242, 254, 0.3);
+      padding: 14px 20px;
+      border-radius: 12px;
+      color: #fff;
+      font-size: 0.9rem;
+      font-weight: 600;
+      transform: translateY(150%);
+      transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      z-index: 2000;
+      pointer-events: none;
+    }
+
+    .toast.show {
+      transform: translateY(-30px);
+    }
+  </style>
+</head>
+<body>
+  <!-- Background Glows -->
+  <div class="glow-sphere glow-1"></div>
+  <div class="glow-sphere glow-2"></div>
+
+  <!-- Top bar -->
+  <div class="top-bar">
+    <header>
+      <h1 data-i18n="title">LIVE BIDDING ENGINE</h1>
+      <p data-i18n="subtitle">Real-Time Auction Dashboard</p>
+    </header>
+    <div class="controls-header">
+      <!-- Language selector -->
+      <div class="lang-switcher">
+        <button id="btnLangPt" class="lang-btn active">PT-BR</button>
+        <button id="btnLangEn" class="lang-btn">EN</button>
+      </div>
+      <!-- Network badge & settings trigger -->
+      <div class="status-badge">
+        <div id="statusDot" class="status-dot"></div>
+        <span id="statusText" data-i18n="connStatus">Connecting WebSockets...</span>
+        <button id="btnOpenSettings" class="btn-icon" title="Settings / Configurações">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="feather feather-settings"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="main-grid">
+    <!-- Left Column (Item description, bid controls, active state) -->
+    <div class="left-col">
+      
+      <!-- Product Details Card -->
+      <div class="card">
+        <div class="product-header">
+          <h2 class="product-title" data-i18n="productTitle">Retro-Neon Cyber Jacket</h2>
+          <p class="product-desc" data-i18n="productDesc">One-of-a-kind wearable NFT collectible featuring responsive neon mesh lining, embedded LED panels, and atomic design system compatibility. Strict concurrency checks apply.</p>
+        </div>
+
+        <!-- Timer Panel -->
+        <div class="timer-container">
+          <div class="timer-label" data-i18n="timeRemaining">Time Remaining</div>
+          <div class="timer-info">
+            <span id="timerStatus" class="timer-status" data-i18n="statusWaiting">Waiting for Start</span>
+            <span id="timerClock" class="timer-clock closed">00:00</span>
+          </div>
+          <div id="timerBar" class="timer-bar" style="width: 100%;"></div>
+        </div>
+
+        <!-- Current Bid display -->
+        <div id="bidDisplay" class="bid-display">
+          <div class="bid-label" data-i18n="currentBidLabel">Current Highest Bid</div>
+          <div id="bidAmount" class="bid-amount">$0</div>
+          <div class="bidder-info" id="bidderInfo" data-i18n="noBids">
+            No bids placed yet
+          </div>
+        </div>
+
+        <!-- Placing manual bids -->
+        <div class="bid-form">
+          <div class="quick-bids-label" data-i18n="quickBidsLabel">Quick Bids</div>
+          <div class="quick-bids">
+            <button id="btnQuick10" class="btn btn-quick" disabled>+ $10</button>
+            <button id="btnQuick50" class="btn btn-quick" disabled>+ $50</button>
+          </div>
+
+          <div class="form-row">
+            <div class="input-group">
+              <label for="customBid" data-i18n="customBidLabel">Or Place Custom Bid</label>
+              <div class="input-wrapper">
+                <span>$</span>
+                <input type="number" id="customBid" class="input-field" data-i18n-placeholder="customBidPlaceholder" placeholder="Enter bid amount" min="1" disabled>
+              </div>
+            </div>
+            <div class="input-group">
+              <button id="btnSubmit" class="btn" data-i18n="placeBidBtn" disabled>PLACE BID</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- System Performance & Telemetry Card -->
+      <div class="card" style="padding: 24px;">
+        <h3 style="font-size: 1.1rem; font-weight: 700; color: #fff; border-bottom: 1px solid var(--card-border); padding-bottom: 12px; margin-bottom: 12px;" data-i18n="perfTitle">System Telemetry</h3>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+          
+          <div class="input-group">
+            <label style="font-size:0.75rem;" data-i18n="cpuUsageLabel">CPU Usage</label>
+            <div style="font-size: 1.5rem; font-weight: 800; color: var(--accent-neon); margin-top:2px;">
+              <span id="cpuUsageVal">0.0</span>%
+            </div>
+            <div style="width:100%; height:6px; background:rgba(255,255,255,0.05); border-radius:3px; overflow:hidden; border: 1px solid var(--card-border);">
+              <div id="cpuUsageBar" style="width:0%; height:100%; background:var(--accent-neon); transition:width 0.5s ease;"></div>
+            </div>
+          </div>
+
+          <div class="input-group">
+            <label style="font-size:0.75rem;" data-i18n="memUsageLabel">Memory RSS</label>
+            <div style="font-size: 1.5rem; font-weight: 800; color: var(--text-muted); margin-top:2px;">
+              <span id="memUsageVal">0.0</span> MB
+            </div>
+            <div style="width:100%; height:6px; background:rgba(255,255,255,0.05); border-radius:3px; overflow:hidden; border: 1px solid var(--card-border);">
+              <div id="memUsageBar" style="width:12%; height:100%; background:var(--text-muted); transition:width 0.5s ease;"></div>
+            </div>
+          </div>
+
+          <div class="input-group" style="margin-top:6px;">
+            <label style="font-size:0.75rem;" data-i18n="wsClientsLabel">WS Connections</label>
+            <div style="font-size: 1.3rem; font-weight: 800; color: var(--accent-green); margin-top:2px;" id="wsClientsVal">
+              1 session
+            </div>
+          </div>
+
+          <div class="input-group" style="margin-top:6px;">
+            <label style="font-size:0.75rem;" data-i18n="redisStatusLabel">Redis Connection</label>
+            <div style="margin-top:4px;">
+              <span id="redisStatusBadge" class="user-tag" style="color:var(--accent-green); border-color:var(--accent-green); background:rgba(6,214,160,0.05); font-weight:700;">CONNECTED</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Right Column: Separated Log Cards -->
+    <div class="right-col">
+      <!-- Card 1: Bid History Feed -->
+      <div class="card log-card" id="bidsHistoryCard">
+        <h3>
+          <span data-i18n="bidsFeedTitle">Bid History</span>
+          <span id="bidsCount" class="pane-count">0</span>
+        </h3>
+        <ul id="bidsLog" class="log-list">
+          <!-- Successful bids go here -->
+        </ul>
+      </div>
+
+      <!-- Card 2: System Event Logs -->
+      <div class="card log-card" id="systemLogsCard">
+        <h3>
+          <span data-i18n="sysFeedTitle">System Event Log</span>
+          <span id="sysCount" class="pane-count">0</span>
+        </h3>
+        <ul id="sysLog" class="log-list">
+          <!-- System alerts go here -->
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Controls Modal -->
+  <div id="settingsModal" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 data-i18n="configModalTitle">Settings & Configuration</h3>
+        <button id="btnCloseSettings" class="modal-close">&times;</button>
+      </div>
+
+      <!-- Auto Bid configuration -->
+      <div class="modal-section">
+        <div class="modal-section-title" data-i18n="autoBidTitle">Auto-Bid Settings</div>
+        <div class="form-row" style="grid-template-columns: 1fr auto; gap:12px;">
+          <div class="input-group">
+            <label for="autoBidLimit" data-i18n="autoBidLimitLabel">Auto-Bid Max Limit ($)</label>
+            <div class="input-wrapper">
+              <span>$</span>
+              <input type="number" id="autoBidLimit" class="input-field" data-i18n-placeholder="autoBidLimitPlaceholder" placeholder="Max bid limit" min="1" disabled>
+            </div>
+          </div>
+          <button id="btnSetAutoBid" class="btn" data-i18n="setAutoBidBtn" style="padding:13px 20px; font-size:0.9rem;" disabled>SET</button>
+        </div>
+      </div>
+
+      <!-- System Bot configurations (Winner control) -->
+      <div class="modal-section">
+        <div class="modal-section-title" data-i18n="sysBotTitle">System Bot Competition</div>
+        <div class="toggle-wrapper" style="margin-bottom:8px;">
+          <span class="toggle-label" data-i18n="sysBotToggleLabel">Enable System Bot</span>
+          <label class="switch">
+            <input type="checkbox" id="chkSysBot">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="input-group">
+          <label for="selWinnerPref" data-i18n="sysBotPreferenceLabel">Winner Preference</label>
+          <select id="selWinnerPref" class="select-field">
+            <option value="none" data-i18n="prefNone">No Preference (Fair Fight)</option>
+            <option value="user" data-i18n="prefUser">User Wins</option>
+            <option value="system" data-i18n="prefSystem">System Bot Wins</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Admin Controls -->
+      <div class="modal-section">
+        <div class="modal-section-title" data-i18n="adminTitle">Auction Manager Controls</div>
+        <div class="form-row">
+          <div class="input-group">
+            <label for="adminDuration" data-i18n="durationLabel">Duration (Seconds)</label>
+            <input type="number" id="adminDuration" class="input-field" value="60" min="10" style="padding-left: 14px;">
+          </div>
+          <div style="display:flex; gap:10px;">
+            <button id="btnAdminStart" class="btn" data-i18n="startBtn" style="background: linear-gradient(135deg, var(--accent-green) 0%, #039f75 100%);">START</button>
+            <button id="btnAdminReset" class="btn" data-i18n="resetBtn" style="background: linear-gradient(135deg, var(--accent-red) 0%, #b21b48 100%);">RESET</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- High Concurrency Load Testing -->
+      <div class="modal-section">
+        <div class="modal-section-title" data-i18n="stressTitle">High-Concurrency Load Test</div>
+        <div style="font-size:0.75rem; color:var(--text-gray); margin-bottom:8px; line-height:1.4;" data-i18n="stressDesc">
+          Simulate hundreds of parallel bids to test the atomic integrity of the Redis Lua script under concurrent race conditions.
+        </div>
+        <div class="admin-grid" style="grid-template-columns: 1fr 1fr 1fr; gap:10px; display:grid;">
+          <div class="input-group">
+            <label for="stressBids" data-i18n="stressBidsLabel">Bids Count</label>
+            <input type="number" id="stressBids" class="input-field" value="1000" min="100" max="5000" style="padding-left:14px;">
+          </div>
+          <div class="input-group">
+            <label for="stressUsers" data-i18n="stressUsersLabel">V-Users</label>
+            <input type="number" id="stressUsers" class="input-field" value="20" min="5" max="100" style="padding-left:14px;">
+          </div>
+          <button id="btnRunStress" class="btn" data-i18n="runStressBtn" style="background: linear-gradient(135deg, var(--primary) 0%, #3e0b6b 100%); padding: 12px 10px;">TEST</button>
+        </div>
+
+        <!-- Stress results container -->
+        <div id="stressResultBlock" style="display:none; margin-top:12px; padding:12px; background:rgba(0,0,0,0.4); border:1px solid var(--card-border); border-radius:12px; font-size:0.8rem; gap:10px; flex-direction:column;">
+          <div style="font-weight:700; color:var(--accent-neon);" data-i18n="stressResultsHeader">LOAD TEST RESULTS:</div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+            <div><span data-i18n="stressTotal">Total Bids</span>: <strong id="resTotal">0</strong></div>
+            <div><span data-i18n="stressSuccess">Bids Succeeded</span>: <strong id="resSuccess" style="color:var(--accent-green)">0</strong></div>
+            <div><span data-i18n="stressBlocked">Races Prevented</span>: <strong id="resBlocked" style="color:var(--accent-yellow)">0</strong></div>
+            <div><span data-i18n="stressThroughput">Throughput</span>: <strong id="resThroughput">0</strong>/s</div>
+            <div><span data-i18n="stressLatency">Avg Latency</span>: <strong id="resLatency">0</strong>ms</div>
+            <div><span data-i18n="stressDuration">Duration</span>: <strong id="resDuration">0</strong>s</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Close Button -->
+      <button id="btnSaveModal" class="btn" data-i18n="saveBtn" style="margin-top:10px;">Save & Close</button>
+    </div>
+  </div>
+
+  <!-- Toast popup -->
+  <div id="toast" class="toast">
+    <span id="toastMessage"></span>
+  </div>
+
+  <script>
+    // Dictionary translations
+    const i18n = {
+      en: {
+        title: "LIVE BIDDING ENGINE",
+        subtitle: "Real-Time Auction Dashboard",
+        connStatus: "Connecting WebSockets...",
+        connAs: "Connected as",
+        disconnected: "Disconnected from Server",
+        productTitle: "Retro-Neon Cyber Jacket",
+        productDesc: "One-of-a-kind wearable NFT collectible featuring responsive neon mesh lining, embedded LED panels, and atomic design system compatibility. Strict concurrency checks apply.",
+        currentBidLabel: "Current Highest Bid",
+        noBids: "No bids placed yet",
+        highestBidder: "Highest Bidder:",
+        you: "(You)",
+        auto: "Auto",
+        quickBidsLabel: "Quick Bids",
+        customBidLabel: "Or Place Custom Bid",
+        customBidPlaceholder: "Enter bid amount",
+        placeBidBtn: "PLACE BID",
+        autoBidTitle: "Auto-Bid Settings",
+        autoBidLimitLabel: "Auto-Bid Max Limit ($)",
+        autoBidLimitPlaceholder: "Max bid limit",
+        setAutoBidBtn: "SET AUTO-BID LIMIT",
+        sysBotTitle: "System Bot Competition",
+        sysBotToggleLabel: "Enable System Bot",
+        sysBotPreferenceLabel: "Winner Target",
+        prefNone: "No Preference (Fair Fight)",
+        prefUser: "User Wins",
+        prefSystem: "System Bot Wins",
+        adminTitle: "Auction Manager Controls",
+        durationLabel: "Duration (Seconds)",
+        startBtn: "START AUCTION",
+        resetBtn: "RESET AUCTION",
+        bidsFeedTitle: "Bid History",
+        sysFeedTitle: "System Event Log",
+        configModalTitle: "Settings & Configurations",
+        saveBtn: "Save & Close",
+        updatesCount: "updates",
+        statusWaiting: "Waiting for Start",
+        statusOpen: "Auction Open",
+        statusGoingOnce: "Going Once! (Dou-lhe uma!)",
+        statusGoingTwice: "Going Twice! (Dou-lhe duas!)",
+        statusClosed: "Auction Closed (Vendido!)",
+        timeRemaining: "Time Remaining",
+        minBid: "Min",
+        perfTitle: "System Performance",
+        cpuUsageLabel: "CPU Usage",
+        memUsageLabel: "Memory RSS",
+        wsClientsLabel: "WS Active Sessions",
+        redisStatusLabel: "Redis Status",
+        stressTitle: "High-Concurrency Load Test",
+        stressDesc: "Simulate hundreds of parallel bids to test the atomic integrity of the Redis Lua script under concurrent race conditions.",
+        stressBidsLabel: "Bids Count",
+        stressUsersLabel: "V-Users",
+        runStressBtn: "RUN LOAD TEST",
+        stressResultsHeader: "LOAD TEST RESULTS:",
+        stressTotal: "Total Bids",
+        stressSuccess: "Bids Succeeded",
+        stressBlocked: "Races Blocked",
+        stressThroughput: "Throughput",
+        stressLatency: "Avg Latency",
+        stressDuration: "Duration"
+      },
+      pt: {
+        title: "MOTOR DE LANCES REAL-TIME",
+        subtitle: "Painel de Leilão em Tempo Real",
+        connStatus: "Conectando WebSockets...",
+        connAs: "Conectado como",
+        disconnected: "Desconectado do Servidor",
+        productTitle: "Jaqueta Cyber Retro-Neon",
+        productDesc: "Item colecionável NFT exclusivo com forro de malha neon responsivo, painéis de LED integrados e compatibilidade atômica. Controles rígidos de concorrência aplicados.",
+        currentBidLabel: "Lance Atual Mais Alto",
+        noBids: "Nenhum lance feito ainda",
+        highestBidder: "Arrematante Atual:",
+        you: "(Você)",
+        auto: "Auto",
+        quickBidsLabel: "Lances Rápidos",
+        customBidLabel: "Ou Faça um Lance Personalizado",
+        customBidPlaceholder: "Valor do lance",
+        placeBidBtn: "DAR LANCE",
+        autoBidTitle: "Configurações de Lance Automático",
+        autoBidLimitLabel: "Limite Máximo do Lance Automático ($)",
+        autoBidLimitPlaceholder: "Limite máximo",
+        setAutoBidBtn: "DEFINIR LIMITE",
+        sysBotTitle: "Disputa do Bot do Sistema",
+        sysBotToggleLabel: "Ativar Bot do Sistema",
+        sysBotPreferenceLabel: "Quem deve vencer?",
+        prefNone: "Sem Preferência (Disputa Justa)",
+        prefUser: "Usuário Ganha",
+        prefSystem: "Bot do Sistema Ganha",
+        adminTitle: "Controles do Painel Administrativo",
+        durationLabel: "Duração (Segundos)",
+        startBtn: "INICIAR LEILÃO",
+        resetBtn: "REINICIAR LEILÃO",
+        bidsFeedTitle: "Histórico de Lances",
+        sysFeedTitle: "Logs de Eventos",
+        configModalTitle: "Configurações e Controles",
+        saveBtn: "Salvar e Fechar",
+        updatesCount: "atualizações",
+        statusWaiting: "Aguardando Início",
+        statusOpen: "Leilão Aberto",
+        statusGoingOnce: "Dou-lhe uma!",
+        statusGoingTwice: "Dou-lhe duas!",
+        statusClosed: "Leilão Encerrado (Vendido!)",
+        timeRemaining: "Tempo Restante",
+        minBid: "Mín",
+        perfTitle: "Desempenho do Sistema",
+        cpuUsageLabel: "Uso de CPU",
+        memUsageLabel: "Memória RSS",
+        wsClientsLabel: "Sessões Ativas WS",
+        redisStatusLabel: "Status do Redis",
+        stressTitle: "Teste de Carga e Concorrência",
+        stressDesc: "Simule centenas de lances paralelos para testar a integridade atômica do script Lua do Redis contra condições de corrida.",
+        stressBidsLabel: "Total de Lances",
+        stressUsersLabel: "Usuários Virtuais",
+        runStressBtn: "TESTAR CARGA",
+        stressResultsHeader: "RESULTADO DO TESTE:",
+        stressTotal: "Total Lances",
+        stressSuccess: "Lances Aceitos",
+        stressBlocked: "Races Bloqueados",
+        stressThroughput: "Vazão",
+        stressLatency: "Latência Média",
+        stressDuration: "Duração"
+      }
+    };
+
+    let currentLang = 'pt'; // default Portuguese
+
+    // Generate random User ID
+    const userId = 'user_' + Math.random().toString(36).substring(2, 8);
+    const itemId = 'item1';
+    let currentBidValue = 0;
+    let auctionStatus = 'WAITING';
+
+    // Logs counts
+    let bidsCount = 0;
+    let sysCount = 0;
+
+    // Elements
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const bidDisplay = document.getElementById('bidDisplay');
+    const bidAmount = document.getElementById('bidAmount');
+    const bidderInfo = document.getElementById('bidderInfo');
+    const customBidInput = document.getElementById('customBid');
+    const btnSubmit = document.getElementById('btnSubmit');
+    const btnQuick10 = document.getElementById('btnQuick10');
+    const btnQuick50 = document.getElementById('btnQuick50');
+    const bidsLog = document.getElementById('bidsLog');
+    const sysLog = document.getElementById('sysLog');
+    const bidsCountEl = document.getElementById('bidsCount');
+    const sysCountEl = document.getElementById('sysCount');
+    const toast = document.getElementById('toast');
+    const toastMessage = document.getElementById('toastMessage');
+
+    // Timer Elements
+    const timerStatus = document.getElementById('timerStatus');
+    const timerClock = document.getElementById('timerClock');
+    const timerBar = document.getElementById('timerBar');
+
+    // Modal & Trigger Elements
+    const settingsModal = document.getElementById('settingsModal');
+    const btnOpenSettings = document.getElementById('btnOpenSettings');
+    const btnCloseSettings = document.getElementById('btnCloseSettings');
+    const btnSaveModal = document.getElementById('btnSaveModal');
+
+    // Config Elements inside Modal
+    const autoBidLimit = document.getElementById('autoBidLimit');
+    const btnSetAutoBid = document.getElementById('btnSetAutoBid');
+    const chkSysBot = document.getElementById('chkSysBot');
+    const selWinnerPref = document.getElementById('selWinnerPref');
+
+    // Admin Elements
+    const adminDuration = document.getElementById('adminDuration');
+    const btnAdminStart = document.getElementById('btnAdminStart');
+    const btnAdminReset = document.getElementById('btnAdminReset');
+
+    // Lang buttons
+    const btnLangPt = document.getElementById('btnLangPt');
+    const btnLangEn = document.getElementById('btnLangEn');
+
+    // Initialize languages
+    btnLangPt.addEventListener('click', () => setLanguage('pt'));
+    btnLangEn.addEventListener('click', () => setLanguage('en'));
+
+    // Modal event handlers
+    btnOpenSettings.addEventListener('click', () => {
+      settingsModal.style.display = 'flex';
+    });
+
+    const closeModal = () => {
+      settingsModal.style.display = 'none';
+      saveSystemConfig(); // save config automatically on closing
+    };
+
+    btnCloseSettings.addEventListener('click', closeModal);
+    btnSaveModal.addEventListener('click', closeModal);
+    
+    // Close modal on background click
+    settingsModal.addEventListener('click', (e) => {
+      if (e.target === settingsModal) {
+        closeModal();
+      }
+    });
+
+    // Auto-update config on changing bot settings immediately
+    chkSysBot.addEventListener('change', saveSystemConfig);
+    selWinnerPref.addEventListener('change', saveSystemConfig);
+
+    function setLanguage(lang) {
+      currentLang = lang;
+      
+      if (lang === 'pt') {
+        btnLangPt.classList.add('active');
+        btnLangEn.classList.remove('active');
+      } else {
+        btnLangEn.classList.add('active');
+        btnLangPt.classList.remove('active');
+      }
+
+      // Update static translations
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (i18n[lang][key]) {
+          el.innerHTML = i18n[lang][key];
+        }
+      });
+
+      // Update placeholders
+      document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+        const key = el.getAttribute('data-i18n-placeholder');
+        if (i18n[lang][key]) {
+          el.placeholder = i18n[lang][key];
+        }
+      });
+
+      // Update specific messages
+      updateNetworkStatusText();
+      updateAuctionStatusLabel();
+      updateBidsDetails();
+    }
+
+    function updateNetworkStatusText() {
+      if (socket.connected) {
+        statusText.textContent = `${i18n[currentLang].connAs} ${userId}`;
+      } else {
+        statusText.textContent = i18n[currentLang].disconnected;
+      }
+    }
+
+    function updateAuctionStatusLabel() {
+      switch (auctionStatus) {
+        case 'WAITING':
+          timerStatus.textContent = i18n[currentLang].statusWaiting;
+          timerStatus.style.color = 'var(--text-gray)';
+          break;
+        case 'OPEN':
+          timerStatus.textContent = i18n[currentLang].statusOpen;
+          timerStatus.style.color = 'var(--accent-green)';
+          break;
+        case 'GOING_ONCE':
+          timerStatus.textContent = i18n[currentLang].statusGoingOnce;
+          timerStatus.style.color = 'var(--accent-yellow)';
+          break;
+        case 'GOING_TWICE':
+          timerStatus.textContent = i18n[currentLang].statusGoingTwice;
+          timerStatus.style.color = 'var(--accent-red)';
+          break;
+        case 'CLOSED':
+          timerStatus.textContent = i18n[currentLang].statusClosed;
+          timerStatus.style.color = 'var(--text-gray)';
+          break;
+      }
+    }
+
+    function updateBidsDetails() {
+      if (currentBidValue === 0) {
+        bidderInfo.textContent = i18n[currentLang].noBids;
+      } else {
+        const bidderStr = bidderInfo.getAttribute('data-bidder');
+        if (bidderStr) {
+          const isMine = bidderStr === userId;
+          bidderInfo.innerHTML = `${i18n[currentLang].highestBidder} <span class="user-tag">${bidderStr} ${isMine ? i18n[currentLang].you : ''}</span>`;
+        }
+      }
+      customBidInput.placeholder = `${i18n[currentLang].minBid}: $${currentBidValue + 1}`;
+    }
+
+    // Connect to WebSockets
+    const socket = io('http://localhost:3000', {
+      query: { itemId }
+    });
+
+    socket.on('connect', () => {
+      statusDot.classList.add('connected');
+      updateNetworkStatusText();
+      addSystemLogItem(
+        'System',
+        {
+          en: `WebSocket connection established. Logged in as ${userId}.`,
+          pt: `Conexão WebSocket estabelecida. Logado como ${userId}.`
+        },
+        'sys-info'
+      );
+    });
+
+    socket.on('disconnect', () => {
+      statusDot.classList.remove('connected');
+      updateNetworkStatusText();
+      addSystemLogItem(
+        'System',
+        {
+          en: 'Disconnected from Server.',
+          pt: 'Desconectado do Servidor.'
+        },
+        'fail-log'
+      );
+    });
+
+    // Initial state sync
+    socket.on('current_state', (data) => {
+      if (data.itemId === itemId) {
+        updateBidDisplay(data.currentBid, data.currentUser);
+        
+        // Sync auction countdown
+        if (data.auction) {
+          syncAuctionTimer(data.auction.status, data.auction.remainingSeconds, data.auction.durationSeconds);
+        }
+
+        // Sync config toggles
+        if (data.config) {
+          syncSystemConfigUI(data.config.systemBotEnabled, data.config.winnerPreference);
+        }
+
+        addSystemLogItem(
+          'Sync',
+          {
+            en: `Auction synchronized. State: ${data.auction?.status || 'WAITING'}. Current bid: $${data.currentBid}`,
+            pt: `Sincronização realizada. Estado: ${data.auction?.status || 'WAITING'}. Lance atual: $${data.currentBid}`
+          },
+          'sys-info'
+        );
+      }
+    });
+
+    // New bid received
+    socket.on('new_bid', (data) => {
+      if (data.itemId === itemId) {
+        const isMine = data.userId === userId;
+        updateBidDisplay(data.bidAmount, data.userId);
+
+        // Add to Bids History Feed
+        addBidHistoryItem(data.userId, data.bidAmount, data.isAuto || false);
+        
+        // Trigger visual toast
+        const toastMsg = isMine
+          ? (currentLang === 'pt' ? 'Seu lance foi aceito!' : 'Your bid was accepted!')
+          : (currentLang === 'pt' ? `Novo lance mais alto de ${data.userId}!` : `New highest bid by ${data.userId}!`);
+        showToast(toastMsg, isMine ? 'var(--accent-green)' : 'var(--accent-neon)');
+      }
+    });
+
+    // System event logs
+    socket.on('system_event', (data) => {
+      let logType = 'sys-info';
+      if (data.type === 'GOING_ONCE' || data.type === 'GOING_TWICE') {
+        logType = 'sys-warn';
+      } else if (data.type === 'CLOSED') {
+        logType = 'fail-log'; // red accent
+      } else if (data.type === 'TIMER_EXTENDED' || data.type === 'AUTO_BID_TRIGGERED') {
+        logType = 'success-log';
+      }
+      
+      addSystemLogItem(data.type, data.message, logType);
+    });
+
+    // Timer tick update
+    socket.on('auction_tick', (data) => {
+      updateCountdownClock(data.status, data.remainingSeconds);
+    });
+
+    // State change update
+    socket.on('auction_state_change', (data) => {
+      syncAuctionTimer(data.status, data.remainingSeconds, data.durationSeconds);
+    });
+
+    // Config changed on server
+    socket.on('config_change', (data) => {
+      syncSystemConfigUI(data.systemBotEnabled, data.winnerPreference);
+    });
+
+    // Reset received
+    socket.on('auction_reset', (data) => {
+      syncAuctionTimer(data.status, data.remainingSeconds, data.durationSeconds);
+      updateBidDisplay(0, null);
+      if (data.config) {
+        syncSystemConfigUI(data.config.systemBotEnabled, data.config.winnerPreference);
+      }
+      
+      // Clear logs visually
+      bidsLog.innerHTML = '';
+      sysLog.innerHTML = '';
+      bidsCount = 0;
+      sysCount = 0;
+      bidsCountEl.textContent = bidsCount;
+      sysCountEl.textContent = sysCount;
+    });
+
+    // System performance telemetry
+    socket.on('system_stats', (data) => {
+      const cpuVal = document.getElementById('cpuUsageVal');
+      const cpuBar = document.getElementById('cpuUsageBar');
+      const memVal = document.getElementById('memUsageVal');
+      const memBar = document.getElementById('memUsageBar');
+      const wsVal = document.getElementById('wsClientsVal');
+      const redisBadge = document.getElementById('redisStatusBadge');
+
+      if (cpuVal) cpuVal.textContent = data.cpu.toFixed(1);
+      if (cpuBar) {
+        const cpuPct = Math.min(data.cpu, 100);
+        cpuBar.style.width = cpuPct + '%';
+        if (cpuPct > 70) cpuBar.style.background = 'var(--accent-red)';
+        else if (cpuPct > 40) cpuBar.style.background = 'var(--accent-yellow)';
+        else cpuBar.style.background = 'var(--accent-neon)';
+      }
+      if (memVal) memVal.textContent = data.memory;
+      if (memBar) {
+        const memPct = Math.min((data.memory / 512) * 100, 100);
+        memBar.style.width = memPct + '%';
+        if (memPct > 70) memBar.style.background = 'var(--accent-red)';
+        else if (memPct > 40) memBar.style.background = 'var(--accent-yellow)';
+        else memBar.style.background = 'var(--text-muted)';
+      }
+      if (wsVal) {
+        const sessions = data.clientsCount || 1;
+        wsVal.textContent = sessions + (sessions === 1 ? ' session' : ' sessions');
+      }
+      if (redisBadge) {
+        if (data.redisStatus === 'connected') {
+          redisBadge.textContent = 'CONNECTED';
+          redisBadge.style.color = 'var(--accent-green)';
+          redisBadge.style.borderColor = 'var(--accent-green)';
+        } else {
+          redisBadge.textContent = 'DISCONNECTED';
+          redisBadge.style.color = 'var(--accent-red)';
+          redisBadge.style.borderColor = 'var(--accent-red)';
+        }
+      }
+    });
+
+    // Load Test button handler
+    const btnRunStress = document.getElementById('btnRunStress');
+    if (btnRunStress) {
+      btnRunStress.addEventListener('click', async () => {
+        const bidsCount2 = parseInt(document.getElementById('stressBids').value) || 1000;
+        const vUsers = parseInt(document.getElementById('stressUsers').value) || 20;
+        const resultBlock = document.getElementById('stressResultBlock');
+
+        btnRunStress.disabled = true;
+        btnRunStress.textContent = currentLang === 'pt' ? 'EXECUTANDO...' : 'RUNNING...';
+
+        try {
+          const res = await fetch('/api/auction/stress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ itemId, concurrency: bidsCount2, virtualUsers: vUsers })
+          });
+          const data = await res.json();
+
+          if (data.success) {
+            document.getElementById('resTotal').textContent = data.totalBids;
+            document.getElementById('resSuccess').textContent = data.successCount;
+            document.getElementById('resBlocked').textContent = data.blockedCount;
+            document.getElementById('resThroughput').textContent = data.throughput;
+            document.getElementById('resLatency').textContent = data.avgLatencyMs;
+            document.getElementById('resDuration').textContent = (data.durationMs / 1000).toFixed(2);
+            resultBlock.style.display = 'flex';
+
+            addSystemLogItem('STRESS_TEST', {
+              en: `Load test completed: ${data.totalBids} bids in ${(data.durationMs / 1000).toFixed(2)}s — ${data.successCount} accepted, ${data.blockedCount} blocked, ${data.throughput} bids/s.`,
+              pt: `Teste de carga finalizado: ${data.totalBids} lances em ${(data.durationMs / 1000).toFixed(2)}s — ${data.successCount} aceitos, ${data.blockedCount} bloqueados, ${data.throughput} lances/s.`
+            }, 'success-log');
+          } else {
+            showToast(data.ptMessage || data.message || 'Error', 'var(--accent-red)');
+            addSystemLogItem('STRESS_TEST', {
+              en: data.message || 'Stress test failed.',
+              pt: data.ptMessage || 'Teste de carga falhou.'
+            }, 'fail-log');
+          }
+        } catch (err) {
+          showToast('Network error: ' + err.message, 'var(--accent-red)');
+        } finally {
+          btnRunStress.disabled = false;
+          btnRunStress.textContent = currentLang === 'pt' ? 'TESTAR CARGA' : 'RUN LOAD TEST';
+        }
+      });
+    }
+
+    // Sync functions
+    function syncAuctionTimer(status, remaining, duration) {
+      auctionStatus = status;
+      updateAuctionStatusLabel();
+      updateCountdownClock(status, remaining, duration);
+
+      // Disable/enable bid controls based on status
+      const disabled = (status === 'CLOSED' || status === 'WAITING');
+      customBidInput.disabled = disabled;
+      btnSubmit.disabled = disabled;
+      btnQuick10.disabled = disabled;
+      btnQuick50.disabled = disabled;
+      autoBidLimit.disabled = disabled;
+      btnSetAutoBid.disabled = disabled;
+    }
+
+    function updateCountdownClock(status, remaining, duration) {
+      const minutes = Math.floor(remaining / 60);
+      const seconds = remaining % 60;
+      timerClock.textContent = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+
+      // Reset color classes
+      timerClock.className = 'timer-clock';
+      if (status === 'GOING_ONCE') {
+        timerClock.classList.add('going-once');
+      } else if (status === 'GOING_TWICE') {
+        timerClock.classList.add('going-twice');
+      } else if (status === 'CLOSED') {
+        timerClock.classList.add('closed');
+      }
+
+      // Progress bar percentage
+      if (duration && duration > 0) {
+        const percent = (remaining / duration) * 100;
+        timerBar.style.width = `${percent}%`;
+
+        if (status === 'GOING_ONCE') {
+          timerBar.style.backgroundColor = 'var(--accent-yellow)';
+          timerBar.style.boxShadow = '0 0 10px var(--accent-yellow)';
+        } else if (status === 'GOING_TWICE') {
+          timerBar.style.backgroundColor = 'var(--accent-red)';
+          timerBar.style.boxShadow = '0 0 15px var(--accent-red)';
+        } else if (status === 'CLOSED') {
+          timerBar.style.width = '0%';
+        } else {
+          timerBar.style.backgroundColor = 'var(--accent-neon)';
+          timerBar.style.boxShadow = '0 0 10px var(--accent-neon)';
+        }
+      }
+    }
+
+    function syncSystemConfigUI(botEnabled, preference) {
+      chkSysBot.checked = !!botEnabled;
+      selWinnerPref.value = preference || 'none';
+    }
+
+    // Submit bid HTTP POST
+    async function submitBid(amount) {
+      if (!amount || isNaN(amount) || amount <= 0) {
+        showToast(currentLang === 'pt' ? 'Insira um valor válido.' : 'Please enter a valid bid amount.', 'var(--accent-red)');
+        return;
+      }
+
+      if (amount <= currentBidValue) {
+        showToast(
+          currentLang === 'pt' 
+            ? `O lance deve ser maior do que o lance atual ($${currentBidValue})` 
+            : `Bid must be greater than current bid ($${currentBidValue})`, 
+          'var(--accent-red)'
+        );
+        return;
+      }
+
+      try {
+        const response = await fetch('http://localhost:3000/api/bid', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId, userId, bidAmount: amount })
+        });
+
+        const result = await response.json();
+
+        if (response.ok && result.success) {
+          customBidInput.value = '';
+        } else {
+          const failMsg = currentLang === 'pt' ? (result.ptMessage || result.message) : result.message;
+          showToast(failMsg || 'Bid rejected', 'var(--accent-red)');
+        }
+      } catch (err) {
+        console.error('API Error:', err);
+        showToast(currentLang === 'pt' ? 'Erro de rede ao dar lance.' : 'Network error placing bid.', 'var(--accent-red)');
+      }
+    }
+
+    // Set Auto-Bid HTTP POST
+    async function submitAutoBid(amount) {
+      if (!amount || isNaN(amount) || amount <= 0) {
+        showToast(currentLang === 'pt' ? 'Insira um valor válido para limite.' : 'Please enter a valid limit.', 'var(--accent-red)');
+        return;
+      }
+
+      const minRequired = currentBidValue + 10;
+      if (amount < minRequired) {
+        showToast(
+          currentLang === 'pt' 
+            ? `Limite deve ser de no mínimo $${minRequired}.` 
+            : `Limit must be at least $${minRequired}.`, 
+          'var(--accent-red)'
+        );
+        return;
+      }
+
+      try {
+        const response = await fetch('http://localhost:3000/api/auto-bid', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId, userId, maxAmount: amount })
+        });
+
+        const result = await response.json();
+
+        if (response.ok && result.success) {
+          showToast(
+            currentLang === 'pt' ? 'Lance automático configurado!' : 'Auto-bid configured successfully!', 
+            'var(--accent-green)'
+          );
+          autoBidLimit.value = '';
+        } else {
+          const failMsg = currentLang === 'pt' ? (result.ptMessage || result.message) : result.message;
+          showToast(failMsg || 'Failed', 'var(--accent-red)');
+        }
+      } catch (err) {
+        console.error(err);
+        showToast(currentLang === 'pt' ? 'Erro ao enviar limite automático.' : 'Error setting auto-bid.', 'var(--accent-red)');
+      }
+    }
+
+    // Save System bot and winner configurations HTTP POST
+    async function saveSystemConfig() {
+      try {
+        const response = await fetch('http://localhost:3000/api/auction/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemBotEnabled: chkSysBot.checked,
+            winnerPreference: selWinnerPref.value
+          })
+        });
+
+        const result = await response.json();
+        if (response.ok && result.success) {
+          // Toast system changes saved
+          showToast(
+            currentLang === 'pt' ? 'Configurações de disputa atualizadas!' : 'Competition configs updated!',
+            'var(--accent-neon)'
+          );
+        }
+      } catch (err) {
+        console.error('Error saving config:', err);
+      }
+    }
+
+    // Admin Start HTTP POST
+    async function adminStart() {
+      const duration = parseInt(adminDuration.value, 10) || 60;
+      try {
+        const response = await fetch('http://localhost:3000/api/auction/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId, durationSeconds: duration })
+        });
+        const result = await response.json();
+        if (response.ok && result.success) {
+          showToast(currentLang === 'pt' ? 'Leilão Iniciado!' : 'Auction Started!', 'var(--accent-green)');
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Admin Reset HTTP POST
+    async function adminReset() {
+      try {
+        const response = await fetch('http://localhost:3000/api/auction/reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId })
+        });
+        const result = await response.json();
+        if (response.ok && result.success) {
+          showToast(currentLang === 'pt' ? 'Leilão reiniciado!' : 'Auction reset!', 'var(--accent-red)');
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Event Listeners for actions
+    btnSubmit.addEventListener('click', () => {
+      const val = parseInt(customBidInput.value, 10);
+      submitBid(val);
+    });
+
+    btnQuick10.addEventListener('click', () => {
+      submitBid(currentBidValue + 10);
+    });
+
+    btnQuick50.addEventListener('click', () => {
+      submitBid(currentBidValue + 50);
+    });
+
+    btnSetAutoBid.addEventListener('click', () => {
+      const val = parseInt(autoBidLimit.value, 10);
+      submitAutoBid(val);
+    });
+
+    btnAdminStart.addEventListener('click', adminStart);
+    btnAdminReset.addEventListener('click', adminReset);
+
+    // Dynamic Display Updates
+    function updateBidDisplay(amount, bidder) {
+      currentBidValue = amount;
+
+      // Trigger glows/animations
+      bidAmount.classList.remove('pulse');
+      bidDisplay.classList.remove('pulse');
+      
+      void bidAmount.offsetWidth; 
+      void bidDisplay.offsetWidth;
+
+      bidAmount.classList.add('pulse');
+      bidDisplay.classList.add('pulse');
+
+      bidAmount.textContent = `$${amount}`;
+
+      if (bidder) {
+        bidderInfo.setAttribute('data-bidder', bidder);
+      } else {
+        bidderInfo.removeAttribute('data-bidder');
+      }
+
+      updateBidsDetails();
+    }
+
+    // Add logging to Bid History Feed
+    function addBidHistoryItem(bidder, amount, isAuto) {
+      bidsCount++;
+      bidsCountEl.textContent = bidsCount;
+
+      const li = document.createElement('li');
+      li.className = `log-item success-log`;
+
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      
+      const tagStr = isAuto 
+        ? `<span class="user-tag" style="color:var(--accent-neon); border-color:var(--accent-neon)">${i18n[currentLang].auto}</span>` 
+        : '';
+
+      li.innerHTML = `
+        <div class="log-details">
+          <strong>$${amount}</strong>
+          <span>by <span class="user-tag">${bidder}</span> ${tagStr}</span>
+        </div>
+        <div class="log-time">${timeStr}</div>
+      `;
+
+      bidsLog.insertBefore(li, bidsLog.firstChild);
+      while (bidsLog.children.length > 30) {
+        bidsLog.removeChild(bidsLog.lastChild);
+      }
+    }
+
+    // Add logging to System Event Logs
+    function addSystemLogItem(tag, messageObj, cssClass) {
+      sysCount++;
+      sysCountEl.textContent = sysCount;
+
+      const li = document.createElement('li');
+      li.className = `log-item ${cssClass || 'sys-info'}`;
+
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+      // Translate dynamically if an object with languages is passed
+      const text = messageObj[currentLang] || messageObj.en || messageObj;
+
+      li.innerHTML = `
+        <div class="log-details">
+          <strong style="color:inherit">${tag}</strong>
+          <span>${text}</span>
+        </div>
+        <div class="log-time">${timeStr}</div>
+      `;
+
+      sysLog.insertBefore(li, sysLog.firstChild);
+      while (sysLog.children.length > 35) {
+        sysLog.removeChild(sysLog.lastChild);
+      }
+    }
+
+    function showToast(message, color) {
+      toastMessage.textContent = message;
+      toast.style.borderColor = color || 'var(--accent-neon)';
+      toast.style.boxShadow = `0 0 15px ${color || 'var(--accent-neon)'}`;
+      toast.classList.add('show');
+      
+      setTimeout(() => {
+        toast.classList.remove('show');
+      }, 3000);
+    }
+
+    // Trigger initial language setting (PT-BR)
+    setLanguage('pt');
+  </script>
+</body>
+</html>
