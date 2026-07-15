@@ -40,6 +40,7 @@ export interface StressBody {
   virtualUsers?: number;
   strategy?: 'race' | 'dispute';
   delayMs?: number;
+  multiLot?: boolean;
 }
 
 export interface BilingualMessage {

@@ -55,19 +55,18 @@ registerRoutes(server, io);
 io.on('connection', async (socket) => {
   server.log.info(`Client connected: ${socket.id}`);
 
-  const queryItemId = socket.handshake.query.itemId as string;
-  if (queryItemId) {
-    const room = `item:${queryItemId}`;
-    await socket.join(room);
-    server.log.info(`Client ${socket.id} joined room ${room} on connection`);
-    await sendCurrentState(socket, queryItemId, server.log);
+  // Automatically join all 5 default rooms to receive real-time previews
+  const defaultItems = ['item1', 'item2', 'item3', 'item4', 'item5'];
+  for (const itId of defaultItems) {
+    await socket.join(`item:${itId}`);
   }
+  server.log.info(`Client ${socket.id} joined all item rooms`);
+
+  const queryItemId = (socket.handshake.query.itemId as string) || 'item1';
+  await sendCurrentState(socket, queryItemId, server.log);
 
   socket.on('join', async (itemId: string) => {
     if (!itemId) return;
-    const room = `item:${itemId}`;
-    await socket.join(room);
-    server.log.info(`Client ${socket.id} joined room ${room} via join event`);
     await sendCurrentState(socket, itemId, server.log);
   });
 

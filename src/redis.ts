@@ -1,4 +1,4 @@
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -47,7 +47,8 @@ redis.defineCommand('placeBidScript', {
 export async function placeBid(
   itemId: string,
   userId: string,
-  bidAmount: number
+  bidAmount: number,
+  isAuto: boolean = false
 ): Promise<number | null> {
   const amountKey = `bid:${itemId}:amount`;
   const userKey = `bid:${itemId}:user`;
@@ -56,7 +57,59 @@ export async function placeBid(
   if (result === null) {
     return null;
   }
-  return Number(result);
+
+  const newAmount = Number(result);
+  // Persist bid to Redis history list
+  await addBidToHistory(itemId, userId, newAmount, isAuto);
+
+  return newAmount;
+}
+
+/**
+ * Persists a successful bid in the history list in Redis (caps at 30).
+ */
+export async function addBidToHistory(
+  itemId: string,
+  userId: string,
+  amount: number,
+  isAuto: boolean
+): Promise<void> {
+  const key = `bid_history:${itemId}`;
+  const data = JSON.stringify({ userId, amount, isAuto, timestamp: Date.now() });
+  await redis.rpush(key, data);
+  await redis.ltrim(key, -30, -1);
+}
+
+/**
+ * Retrieves the bids history for a given item.
+ */
+export async function getBidHistory(itemId: string): Promise<any[]> {
+  const key = `bid_history:${itemId}`;
+  const list = await redis.lrange(key, 0, -1);
+  return list.map((item: string) => JSON.parse(item));
+}
+
+/**
+ * Persists a system event in the history list in Redis (caps at 35).
+ */
+export async function addEventToHistory(
+  itemId: string,
+  type: string,
+  messageObj: { en: string; pt: string }
+): Promise<void> {
+  const key = `event_history:${itemId}`;
+  const data = JSON.stringify({ type, message: messageObj, timestamp: Date.now() });
+  await redis.rpush(key, data);
+  await redis.ltrim(key, -35, -1);
+}
+
+/**
+ * Retrieves the system events history for a given item.
+ */
+export async function getEventHistory(itemId: string): Promise<any[]> {
+  const key = `event_history:${itemId}`;
+  const list = await redis.lrange(key, 0, -1);
+  return list.map((item: string) => JSON.parse(item));
 }
 
 /**
@@ -116,12 +169,14 @@ export async function clearAutoBids(itemId: string): Promise<void> {
 }
 
 /**
- * Resets the current bid keys and auto-bids for a given item.
+ * Resets the current bid keys, auto-bids, and histories for a given item.
  */
 export async function resetAuctionState(itemId: string): Promise<void> {
   const amountKey = `bid:${itemId}:amount`;
   const userKey = `bid:${itemId}:user`;
   const autoBidsKey = `auto_bids:${itemId}`;
-  await redis.del(amountKey, userKey, autoBidsKey);
+  const bidsHistoryKey = `bid_history:${itemId}`;
+  const eventHistoryKey = `event_history:${itemId}`;
+  await redis.del(amountKey, userKey, autoBidsKey, bidsHistoryKey, eventHistoryKey);
 }
 

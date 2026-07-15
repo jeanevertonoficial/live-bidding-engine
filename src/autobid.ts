@@ -6,9 +6,9 @@
  */
 
 import type { Server as SocketServer } from 'socket.io';
-import { placeBid, getCurrentBid, getAutoBids } from './redis.js';
+import { placeBid, getCurrentBid, getAutoBids, addEventToHistory } from './redis.js';
 import {
-  auctionState,
+  getAuctionState,
   getAutoBidTimeout,
   setAutoBidTimeout,
   isSystemBotEnabled,
@@ -22,13 +22,14 @@ import {
  * Recurses with 800ms delay to create visible bidding wars.
  */
 export async function triggerAutoBids(io: SocketServer, itemId: string) {
-  const existingTimeout = getAutoBidTimeout();
+  const existingTimeout = getAutoBidTimeout(itemId);
   if (existingTimeout) {
     clearTimeout(existingTimeout);
   }
 
   const timeout = setTimeout(async () => {
-    if (auctionState.status === 'CLOSED' || auctionState.status === 'WAITING') {
+    const itemState = getAuctionState(itemId);
+    if (itemState.status === 'CLOSED' || itemState.status === 'WAITING') {
       return;
     }
 
@@ -38,8 +39,8 @@ export async function triggerAutoBids(io: SocketServer, itemId: string) {
     const autoBids = await getAutoBids(itemId);
 
     // If system bot is enabled, inject its limit dynamically
-    if (isSystemBotEnabled()) {
-      const winnerPref = getWinnerPreference();
+    if (isSystemBotEnabled(itemId)) {
+      const winnerPref = getWinnerPreference(itemId);
 
       // Find highest user limit
       let highestUserLimit = 0;
@@ -82,7 +83,7 @@ export async function triggerAutoBids(io: SocketServer, itemId: string) {
       }
 
       if (nextAmount > current.amount) {
-        const newAmount = await placeBid(itemId, bestContender.userId, nextAmount);
+        const newAmount = await placeBid(itemId, bestContender.userId, nextAmount, true);
 
         if (newAmount !== null) {
           const room = `item:${itemId}`;
@@ -94,12 +95,16 @@ export async function triggerAutoBids(io: SocketServer, itemId: string) {
             isAuto: true
           });
 
+          const triggerMsg = {
+            en: `System auto-bid placed: $${newAmount} for User ${bestContender.userId}.`,
+            pt: `Lance automático do sistema: $${newAmount} para o Usuário ${bestContender.userId}.`
+          };
+          await addEventToHistory(itemId, 'AUTO_BID_TRIGGERED', triggerMsg);
+
           io.to(room).emit('system_event', {
+            itemId,
             type: 'AUTO_BID_TRIGGERED',
-            message: {
-              en: `System auto-bid placed: $${newAmount} for User ${bestContender.userId}.`,
-              pt: `Lance automático do sistema: $${newAmount} para o Usuário ${bestContender.userId}.`
-            }
+            message: triggerMsg
           });
 
           // Extend timer if necessary
@@ -112,5 +117,5 @@ export async function triggerAutoBids(io: SocketServer, itemId: string) {
     }
   }, 800); // 800ms delay to make the bidding war visually observable
 
-  setAutoBidTimeout(timeout);
+  setAutoBidTimeout(itemId, timeout);
 }

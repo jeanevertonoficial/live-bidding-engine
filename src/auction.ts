@@ -6,36 +6,63 @@
  */
 
 import type { Server as SocketServer } from 'socket.io';
-import type { AuctionState, WinnerPreference } from './types.js';
-import { getCurrentBid, clearAutoBids } from './redis.js';
+import type { AuctionState, AuctionStatus, WinnerPreference } from './types.js';
+import {
+  getCurrentBid,
+  clearAutoBids,
+  addEventToHistory,
+  getBidHistory,
+  getEventHistory
+} from './redis.js';
 
-// ─── Mutable State ──────────────────────────────────────────────────────────────
+// ─── Item-Specific State Definition ──────────────────────────────────────────────
 
-export const auctionState: AuctionState = {
-  itemId: 'item1',
-  status: 'WAITING',
-  remainingSeconds: 60,
-  durationSeconds: 60
-};
+export interface AuctionItemState {
+  itemId: string;
+  status: AuctionStatus;
+  remainingSeconds: number;
+  durationSeconds: number;
+  timerInterval: NodeJS.Timeout | null;
+  autoBidTimeout: NodeJS.Timeout | null;
+  systemBotEnabled: boolean;
+  winnerPreference: WinnerPreference;
+}
 
-let timerInterval: NodeJS.Timeout | null = null;
-let autoBidTimeout: NodeJS.Timeout | null = null;
-let systemBotEnabled = false;
-let winnerPreference: WinnerPreference = 'none';
+const itemStates: Record<string, AuctionItemState> = {};
+
+export function getOrCreateItemState(itemId: string): AuctionItemState {
+  if (!itemStates[itemId]) {
+    itemStates[itemId] = {
+      itemId,
+      status: 'WAITING',
+      remainingSeconds: 60,
+      durationSeconds: 60,
+      timerInterval: null,
+      autoBidTimeout: null,
+      systemBotEnabled: false,
+      winnerPreference: 'none'
+    };
+  }
+  return itemStates[itemId];
+}
+
+export function getAuctionState(itemId: string): AuctionItemState {
+  return getOrCreateItemState(itemId);
+}
 
 // ─── State Accessors ────────────────────────────────────────────────────────────
 
-export function getTimerInterval() { return timerInterval; }
-export function setTimerInterval(v: NodeJS.Timeout | null) { timerInterval = v; }
+export function getTimerInterval(itemId: string) { return getOrCreateItemState(itemId).timerInterval; }
+export function setTimerInterval(itemId: string, v: NodeJS.Timeout | null) { getOrCreateItemState(itemId).timerInterval = v; }
 
-export function getAutoBidTimeout() { return autoBidTimeout; }
-export function setAutoBidTimeout(v: NodeJS.Timeout | null) { autoBidTimeout = v; }
+export function getAutoBidTimeout(itemId: string) { return getOrCreateItemState(itemId).autoBidTimeout; }
+export function setAutoBidTimeout(itemId: string, v: NodeJS.Timeout | null) { getOrCreateItemState(itemId).autoBidTimeout = v; }
 
-export function isSystemBotEnabled() { return systemBotEnabled; }
-export function setSystemBotEnabled(v: boolean) { systemBotEnabled = v; }
+export function isSystemBotEnabled(itemId: string) { return getOrCreateItemState(itemId).systemBotEnabled; }
+export function setSystemBotEnabled(itemId: string, v: boolean) { getOrCreateItemState(itemId).systemBotEnabled = v; }
 
-export function getWinnerPreference() { return winnerPreference; }
-export function setWinnerPreference(v: WinnerPreference) { winnerPreference = v; }
+export function getWinnerPreference(itemId: string) { return getOrCreateItemState(itemId).winnerPreference; }
+export function setWinnerPreference(itemId: string, v: WinnerPreference) { getOrCreateItemState(itemId).winnerPreference = v; }
 
 // ─── Timer & State Machine ──────────────────────────────────────────────────────
 
@@ -44,78 +71,93 @@ export function setWinnerPreference(v: WinnerPreference) { winnerPreference = v;
  * Broadcasts state changes and stage alerts (GOING_ONCE, GOING_TWICE, CLOSED).
  */
 export function startAuctionTimer(io: SocketServer, itemId: string, durationSeconds: number) {
-  if (timerInterval) {
-    clearInterval(timerInterval);
+  const state = getOrCreateItemState(itemId);
+
+  if (state.timerInterval) {
+    clearInterval(state.timerInterval);
   }
 
-  auctionState.status = 'OPEN';
-  auctionState.remainingSeconds = durationSeconds;
-  auctionState.durationSeconds = durationSeconds;
+  state.status = 'OPEN';
+  state.remainingSeconds = durationSeconds;
+  state.durationSeconds = durationSeconds;
 
   const room = `item:${itemId}`;
   io.to(room).emit('auction_state_change', {
-    status: auctionState.status,
-    remainingSeconds: auctionState.remainingSeconds,
-    durationSeconds: auctionState.durationSeconds
+    itemId,
+    status: state.status,
+    remainingSeconds: state.remainingSeconds,
+    durationSeconds: state.durationSeconds
   });
+
+  const startMsg = {
+    en: `Auction started! Duration: ${durationSeconds} seconds.`,
+    pt: `Leilão iniciado! Duração: ${durationSeconds} segundos.`
+  };
+  addEventToHistory(itemId, 'AUCTION_STARTED', startMsg).catch(console.error);
 
   io.to(room).emit('system_event', {
+    itemId,
     type: 'AUCTION_STARTED',
-    message: {
-      en: `Auction started! Duration: ${durationSeconds} seconds.`,
-      pt: `Leilão iniciado! Duração: ${durationSeconds} segundos.`
-    }
+    message: startMsg
   });
 
-  timerInterval = setInterval(async () => {
-    auctionState.remainingSeconds--;
+  state.timerInterval = setInterval(async () => {
+    state.remainingSeconds--;
 
-    const previousStatus = auctionState.status;
-    if (auctionState.remainingSeconds <= 0) {
-      auctionState.remainingSeconds = 0;
-      auctionState.status = 'CLOSED';
-      clearInterval(timerInterval!);
-      timerInterval = null;
+    const previousStatus = state.status;
+    if (state.remainingSeconds <= 0) {
+      state.remainingSeconds = 0;
+      state.status = 'CLOSED';
+      clearInterval(state.timerInterval!);
+      state.timerInterval = null;
       await clearAutoBids(itemId);
-    } else if (auctionState.remainingSeconds <= 5) {
-      auctionState.status = 'GOING_TWICE';
-    } else if (auctionState.remainingSeconds <= 15) {
-      auctionState.status = 'GOING_ONCE';
+    } else if (state.remainingSeconds <= 5) {
+      state.status = 'GOING_TWICE';
+    } else if (state.remainingSeconds <= 15) {
+      state.status = 'GOING_ONCE';
     } else {
-      auctionState.status = 'OPEN';
+      state.status = 'OPEN';
     }
 
     // Broadcast tick info
     io.to(room).emit('auction_tick', {
-      status: auctionState.status,
-      remainingSeconds: auctionState.remainingSeconds
+      itemId,
+      status: state.status,
+      remainingSeconds: state.remainingSeconds
     });
 
     // Broadcast stage changes
-    if (auctionState.status !== previousStatus) {
+    if (state.status !== previousStatus) {
       io.to(room).emit('auction_state_change', {
-        status: auctionState.status,
-        remainingSeconds: auctionState.remainingSeconds,
-        durationSeconds: auctionState.durationSeconds
+        itemId,
+        status: state.status,
+        remainingSeconds: state.remainingSeconds,
+        durationSeconds: state.durationSeconds
       });
 
-      if (auctionState.status === 'GOING_ONCE') {
+      if (state.status === 'GOING_ONCE') {
+        const msg = {
+          en: "Going once! (Dou-lhe uma!)",
+          pt: "Dou-lhe uma! Algum outro lance?"
+        };
+        await addEventToHistory(itemId, 'GOING_ONCE', msg);
         io.to(room).emit('system_event', {
+          itemId,
           type: 'GOING_ONCE',
-          message: {
-            en: "Going once! (Dou-lhe uma!)",
-            pt: "Dou-lhe uma! Algum outro lance?"
-          }
+          message: msg
         });
-      } else if (auctionState.status === 'GOING_TWICE') {
+      } else if (state.status === 'GOING_TWICE') {
+        const msg = {
+          en: "Going twice! (Dou-lhe duas!)",
+          pt: "Dou-lhe duas! Dou-lhe..."
+        };
+        await addEventToHistory(itemId, 'GOING_TWICE', msg);
         io.to(room).emit('system_event', {
+          itemId,
           type: 'GOING_TWICE',
-          message: {
-            en: "Going twice! (Dou-lhe duas!)",
-            pt: "Dou-lhe duas! Dou-lhe..."
-          }
+          message: msg
         });
-      } else if (auctionState.status === 'CLOSED') {
+      } else if (state.status === 'CLOSED') {
         const current = await getCurrentBid(itemId);
         const winnerMsgEn = current
           ? `SOLD! Item won by ${current.user} for $${current.amount}!`
@@ -124,12 +166,15 @@ export function startAuctionTimer(io: SocketServer, itemId: string, durationSeco
           ? `VENDIDO! O item foi arrematado por ${current.user} por $${current.amount}!`
           : "Leilão encerrado sem lances.";
 
+        const msg = {
+          en: winnerMsgEn,
+          pt: winnerMsgPt
+        };
+        await addEventToHistory(itemId, 'CLOSED', msg);
         io.to(room).emit('system_event', {
+          itemId,
           type: 'CLOSED',
-          message: {
-            en: winnerMsgEn,
-            pt: winnerMsgPt
-          }
+          message: msg
         });
       }
     }
@@ -140,27 +185,33 @@ export function startAuctionTimer(io: SocketServer, itemId: string, durationSeco
  * Extends the timer by 15s if a bid is placed in late stages (anti-sniper).
  */
 export function handleBidPlaced(io: SocketServer, itemId: string) {
+  const state = getOrCreateItemState(itemId);
   if (
-    auctionState.status === 'GOING_ONCE' ||
-    auctionState.status === 'GOING_TWICE' ||
-    (auctionState.status === 'OPEN' && auctionState.remainingSeconds <= 15)
+    state.status === 'GOING_ONCE' ||
+    state.status === 'GOING_TWICE' ||
+    (state.status === 'OPEN' && state.remainingSeconds <= 15)
   ) {
-    auctionState.remainingSeconds = 15;
-    auctionState.status = 'OPEN';
+    state.remainingSeconds = 15;
+    state.status = 'OPEN';
 
     const room = `item:${itemId}`;
     io.to(room).emit('auction_state_change', {
-      status: auctionState.status,
-      remainingSeconds: auctionState.remainingSeconds,
-      durationSeconds: auctionState.durationSeconds
+      itemId,
+      status: state.status,
+      remainingSeconds: state.remainingSeconds,
+      durationSeconds: state.durationSeconds
     });
 
+    const msg = {
+      en: "Late bid received! Auction extended by 15 seconds.",
+      pt: "Lance recebido no final! Leilão estendido por mais 15 segundos."
+    };
+    addEventToHistory(itemId, 'TIMER_EXTENDED', msg).catch(console.error);
+
     io.to(room).emit('system_event', {
+      itemId,
       type: 'TIMER_EXTENDED',
-      message: {
-        en: "Late bid received! Auction extended by 15 seconds.",
-        pt: "Lance recebido no final! Leilão estendido por mais 15 segundos."
-      }
+      message: msg
     });
   }
 }
@@ -171,19 +222,24 @@ export function handleBidPlaced(io: SocketServer, itemId: string) {
 export async function sendCurrentState(socket: any, itemId: string, logger: any) {
   try {
     const current = await getCurrentBid(itemId);
+    const state = getOrCreateItemState(itemId);
+    const bidsHistory = await getBidHistory(itemId);
+    const eventHistory = await getEventHistory(itemId);
     socket.emit('current_state', {
       itemId,
       currentBid: current?.amount || 0,
       currentUser: current?.user || null,
       auction: {
-        status: auctionState.status,
-        remainingSeconds: auctionState.remainingSeconds,
-        durationSeconds: auctionState.durationSeconds
+        status: state.status,
+        remainingSeconds: state.remainingSeconds,
+        durationSeconds: state.durationSeconds
       },
       config: {
-        systemBotEnabled,
-        winnerPreference
-      }
+        systemBotEnabled: state.systemBotEnabled,
+        winnerPreference: state.winnerPreference
+      },
+      bidsHistory,
+      eventHistory
     });
   } catch (err: any) {
     logger.error(err, `Error fetching current state for item:${itemId}`);

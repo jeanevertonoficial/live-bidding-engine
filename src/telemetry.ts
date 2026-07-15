@@ -32,7 +32,7 @@ export function startTelemetryBroadcast(io: SocketServer) {
 
     const redisStatus = redis.status;
 
-    io.to('item:item1').emit('system_stats', {
+    io.emit('system_stats', {
       cpu: Number(cpuPercent.toFixed(1)),
       memory: Number(rssMb),
       clientsCount: io.engine.clientsCount,
