@@ -38,6 +38,8 @@ export interface StressBody {
   itemId: string;
   concurrency?: number;
   virtualUsers?: number;
+  strategy?: 'race' | 'dispute';
+  delayMs?: number;
 }
 
 export interface BilingualMessage {

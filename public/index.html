@@ -1058,16 +1058,32 @@
         <div style="font-size:0.75rem; color:var(--text-gray); margin-bottom:8px; line-height:1.4;" data-i18n="stressDesc">
           Simulate hundreds of parallel bids to test the atomic integrity of the Redis Lua script under concurrent race conditions.
         </div>
-        <div class="admin-grid" style="grid-template-columns: 1fr 1fr 1fr; gap:10px; display:grid;">
-          <div class="input-group">
-            <label for="stressBids" data-i18n="stressBidsLabel">Bids Count</label>
-            <input type="number" id="stressBids" class="input-field" value="1000" min="100" max="5000" style="padding-left:14px;">
+        
+        <div style="display:flex; flex-direction:column; gap:10px; margin-bottom: 10px;">
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+            <div class="input-group">
+              <label for="stressStrategy" data-i18n="stressStrategyLabel">Bidding Strategy</label>
+              <select id="stressStrategy" class="select-field">
+                <option value="race" selected data-i18n="strategyRace">Race (Pure Concurrency)</option>
+                <option value="dispute" data-i18n="strategyDispute">Dispute (Realistic Bidding War)</option>
+              </select>
+            </div>
+            <div class="input-group" id="delayGroup" style="display:none;">
+              <label for="stressDelay" data-i18n="stressDelayLabel">Stagger Delay (ms)</label>
+              <input type="number" id="stressDelay" class="input-field" value="5" min="0" max="1000" style="padding-left:14px;">
+            </div>
           </div>
-          <div class="input-group">
-            <label for="stressUsers" data-i18n="stressUsersLabel">V-Users</label>
-            <input type="number" id="stressUsers" class="input-field" value="20" min="5" max="100" style="padding-left:14px;">
+          <div class="admin-grid" style="grid-template-columns: 1fr 1fr 1fr; gap:10px; display:grid;">
+            <div class="input-group">
+              <label for="stressBids" data-i18n="stressBidsLabel">Bids Count</label>
+              <input type="number" id="stressBids" class="input-field" value="1000" min="100" max="5000" style="padding-left:14px;">
+            </div>
+            <div class="input-group">
+              <label for="stressUsers" data-i18n="stressUsersLabel">V-Users</label>
+              <input type="number" id="stressUsers" class="input-field" value="20" min="5" max="100" style="padding-left:14px;">
+            </div>
+            <button id="btnRunStress" class="btn" data-i18n="runStressBtn" style="background: linear-gradient(135deg, var(--primary) 0%, #3e0b6b 100%); padding: 12px 10px; margin-top:20px;">TEST</button>
           </div>
-          <button id="btnRunStress" class="btn" data-i18n="runStressBtn" style="background: linear-gradient(135deg, var(--primary) 0%, #3e0b6b 100%); padding: 12px 10px;">TEST</button>
         </div>
 
         <!-- Stress results container -->
@@ -1149,6 +1165,10 @@
         stressDesc: "Simulate hundreds of parallel bids to test the atomic integrity of the Redis Lua script under concurrent race conditions.",
         stressBidsLabel: "Bids Count",
         stressUsersLabel: "V-Users",
+        stressStrategyLabel: "Bidding Strategy",
+        stressDelayLabel: "Stagger Delay (ms)",
+        strategyRace: "Race (Pure Concurrency)",
+        strategyDispute: "Dispute (Realistic Bidding War)",
         runStressBtn: "RUN LOAD TEST",
         stressResultsHeader: "LOAD TEST RESULTS:",
         stressTotal: "Total Bids",
@@ -1210,6 +1230,10 @@
         stressDesc: "Simule centenas de lances paralelos para testar a integridade atômica do script Lua do Redis contra condições de corrida.",
         stressBidsLabel: "Total de Lances",
         stressUsersLabel: "Usuários Virtuais",
+        stressStrategyLabel: "Estratégia de Teste",
+        stressDelayLabel: "Intervalo/Atraso (ms)",
+        strategyRace: "Corrida (Concorrência Pura)",
+        strategyDispute: "Disputa (Disputa Realista)",
         runStressBtn: "TESTAR CARGA",
         stressResultsHeader: "RESULTADO DO TESTE:",
         stressTotal: "Total Lances",
@@ -1384,7 +1408,7 @@
     }
 
     // Connect to WebSockets
-    const socket = io('http://localhost:3000', {
+    const socket = io(window.location.origin, {
       query: { itemId }
     });
 
@@ -1545,12 +1569,27 @@
       }
     });
 
+    // Toggle delay group display based on strategy selection
+    const stressStrategy = document.getElementById('stressStrategy');
+    const delayGroup = document.getElementById('delayGroup');
+    if (stressStrategy && delayGroup) {
+      stressStrategy.addEventListener('change', () => {
+        if (stressStrategy.value === 'dispute') {
+          delayGroup.style.display = 'flex';
+        } else {
+          delayGroup.style.display = 'none';
+        }
+      });
+    }
+
     // Load Test button handler
     const btnRunStress = document.getElementById('btnRunStress');
     if (btnRunStress) {
       btnRunStress.addEventListener('click', async () => {
         const bidsCount2 = parseInt(document.getElementById('stressBids').value) || 1000;
         const vUsers = parseInt(document.getElementById('stressUsers').value) || 20;
+        const strategy = document.getElementById('stressStrategy')?.value || 'race';
+        const delayMs = parseInt(document.getElementById('stressDelay')?.value) || 0;
         const resultBlock = document.getElementById('stressResultBlock');
 
         btnRunStress.disabled = true;
@@ -1560,7 +1599,13 @@
           const res = await fetch('/api/auction/stress', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ itemId, concurrency: bidsCount2, virtualUsers: vUsers })
+            body: JSON.stringify({
+              itemId,
+              concurrency: bidsCount2,
+              virtualUsers: vUsers,
+              strategy,
+              delayMs
+            })
           });
           const data = await res.json();
 
@@ -1667,7 +1712,7 @@
       }
 
       try {
-        const response = await fetch('http://localhost:3000/api/bid', {
+        const response = await fetch('/api/bid', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ itemId, userId, bidAmount: amount })
@@ -1706,7 +1751,7 @@
       }
 
       try {
-        const response = await fetch('http://localhost:3000/api/auto-bid', {
+        const response = await fetch('/api/auto-bid', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ itemId, userId, maxAmount: amount })
@@ -1733,7 +1778,7 @@
     // Save System bot and winner configurations HTTP POST
     async function saveSystemConfig() {
       try {
-        const response = await fetch('http://localhost:3000/api/auction/config', {
+        const response = await fetch('/api/auction/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1759,7 +1804,7 @@
     async function adminStart() {
       const duration = parseInt(adminDuration.value, 10) || 60;
       try {
-        const response = await fetch('http://localhost:3000/api/auction/start', {
+        const response = await fetch('/api/auction/start', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ itemId, durationSeconds: duration })
@@ -1776,7 +1821,7 @@
     // Admin Reset HTTP POST
     async function adminReset() {
       try {
-        const response = await fetch('http://localhost:3000/api/auction/reset', {
+        const response = await fetch('/api/auction/reset', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ itemId })

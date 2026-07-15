@@ -278,7 +278,7 @@ export function registerRoutes(server: FastifyInstance, io: SocketServer) {
 
   // POST /api/auction/stress — High-concurrency load testing
   server.post('/api/auction/stress', async (request, reply) => {
-    const { itemId, concurrency = 1000, virtualUsers = 20 } = request.body as StressBody;
+    const { itemId, concurrency = 1000, virtualUsers = 20, strategy = 'race', delayMs = 5 } = request.body as StressBody;
 
     if (auctionState.status === 'CLOSED' || auctionState.status === 'WAITING') {
       return reply.status(400).send({
@@ -291,21 +291,48 @@ export function registerRoutes(server: FastifyInstance, io: SocketServer) {
     const startTime = process.hrtime();
     const promises = [];
 
-    const current = await getCurrentBid(itemId);
-    const startBid = current ? current.amount : 0;
+    if (strategy === 'dispute') {
+      const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-    for (let i = 0; i < concurrency; i++) {
-      const userIndex = (i % virtualUsers) + 1;
-      const virtualUser = `v_user_${userIndex}`;
-      const bidAmount = startBid + 10 + Math.floor(i / 10) * 10 + (i % 2 === 0 ? 5 : 0);
+      for (let i = 0; i < concurrency; i++) {
+        const userIndex = (i % virtualUsers) + 1;
+        const virtualUser = `v_user_${userIndex}`;
 
-      promises.push(
-        server.inject({
-          method: 'POST',
-          url: '/api/bid',
-          payload: { itemId, userId: virtualUser, bidAmount }
-        })
-      );
+        if (delayMs > 0 && i > 0) {
+          await sleep(delayMs);
+        }
+
+        promises.push(
+          (async () => {
+            const current = await getCurrentBid(itemId);
+            const currentAmt = current ? current.amount : 0;
+            const bidAmount = currentAmt + 10;
+
+            return server.inject({
+              method: 'POST',
+              url: '/api/bid',
+              payload: { itemId, userId: virtualUser, bidAmount }
+            });
+          })()
+        );
+      }
+    } else {
+      const current = await getCurrentBid(itemId);
+      const startBid = current ? current.amount : 0;
+
+      for (let i = 0; i < concurrency; i++) {
+        const userIndex = (i % virtualUsers) + 1;
+        const virtualUser = `v_user_${userIndex}`;
+        const bidAmount = startBid + 10 + Math.floor(i / 10) * 10 + (i % 2 === 0 ? 5 : 0);
+
+        promises.push(
+          server.inject({
+            method: 'POST',
+            url: '/api/bid',
+            payload: { itemId, userId: virtualUser, bidAmount }
+          })
+        );
+      }
     }
 
     const results = await Promise.all(promises);
