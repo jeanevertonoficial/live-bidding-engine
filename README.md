@@ -176,6 +176,39 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
+### 🐳 Docker Quick Start (Local Development)
+
+You can spin up the entire stack (Node.js App + Redis) with a single command:
+
+```bash
+# Start the containers in the background with live-reload enabled
+docker compose up -d
+
+# View live container logs
+docker compose logs -f
+```
+
+The application will be available at [http://localhost:3000](http://localhost:3000). Any changes to local files inside `src` or `public` will trigger an automatic restart inside the container (hot-reload).
+
+To stop the services:
+```bash
+docker compose down
+```
+
+### 📦 Production Build
+
+To build and run the optimized production container locally:
+
+```bash
+# Build the production target image
+docker build --target production -t live-bidding-engine:prod .
+
+# Run the production container (assumes Redis is running at host port 6379)
+docker run -d -p 3000:3000 --name live-bidding-prod \
+  -e REDIS_URL=redis://host.docker.internal:6379 \
+  live-bidding-engine:prod
+```
+
 ---
 
 ## API Reference
@@ -338,6 +371,82 @@ live-bidding-engine/
 ├── tsconfig.json
 └── .env                  # Configurações de variáveis de ambiente
 ```
+
+---
+
+## 🚀 Como Começar
+
+### Pré-requisitos
+- **Node.js** ≥ 18
+- **Redis** rodando localmente (padrão `redis://127.0.0.1:6379`). Você pode subir um container Redis de testes rapidamente com:
+  ```bash
+  docker run -d --name redis-bidding -p 6379:6379 redis:alpine
+  ```
+
+### Instalação Tradicional
+
+```bash
+# Clonar o repositório
+git clone https://github.com/YOUR_USERNAME/live-bidding-engine.git
+cd live-bidding-engine
+
+# Instalar dependências
+npm install
+
+# Configurar ambiente
+echo "REDIS_URL=redis://127.0.0.1:6379" > .env
+echo "PORT=3000" >> .env
+
+# Iniciar servidor de desenvolvimento
+npm run dev
+```
+
+### 🐳 Docker Quick Start (Desenvolvimento Local)
+
+Você pode subir toda a infraestrutura (Aplicação Node.js + Redis) com um único comando:
+
+```bash
+# Inicia os containers em segundo plano com Live-Reload ativado
+docker compose up -d
+
+# Visualizar logs em tempo real
+docker compose logs -f
+```
+
+A aplicação estará disponível em [http://localhost:3000](http://localhost:3000). Qualquer alteração no código local (em `src` ou `public`) reiniciará o container automaticamente.
+
+Para parar os serviços:
+```bash
+docker compose down
+```
+
+### 📦 Imagem de Produção
+
+Para construir e rodar a imagem otimizada de produção localmente:
+
+```bash
+# Build da imagem final de produção
+docker build --target production -t live-bidding-engine:prod .
+
+# Executar o container de produção (com Redis rodando na porta 6379 do host)
+docker run -d -p 3000:3000 --name live-bidding-prod \
+  -e REDIS_URL=redis://host.docker.internal:6379 \
+  live-bidding-engine:prod
+```
+
+---
+
+## Referência da API
+
+| Método | Endpoint | Descrição |
+|---|---|---|
+| `GET` | `/health` | Checagem de integridade (Health check) |
+| `POST` | `/api/bid` | Efetua um lance `{ itemId, userId, bidAmount }` |
+| `POST` | `/api/autobid` | Define o limite do auto-lance `{ itemId, userId, maxAmount }` |
+| `POST` | `/api/auction/start` | Inicia o leilão `{ itemId, durationSeconds }` |
+| `POST` | `/api/auction/reset` | Reseta o estado do leilão `{ itemId }` |
+| `POST` | `/api/auction/config` | Configura o comportamento do bot `{ systemBotEnabled, winnerPreference }` |
+| `POST` | `/api/auction/stress` | Executa o teste de estresse `{ itemId, concurrency, virtualUsers, strategy, delayMs, multiLot }` |
 
 ---
 
